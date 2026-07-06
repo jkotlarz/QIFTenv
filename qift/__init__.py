@@ -77,35 +77,15 @@ def run(
     features: list[str] | None = None,
     exclude_cols: list[str] | None = None,
     output_dir: str = 'output',
-    csv_sep: str = ',',
+    csv_sep: str = '\t',
     csv_encoding: str = 'utf-8',
 ) -> dict:
     """
     Uruchamia pełen potok analizy QIFT dla N klas.
-
-    Parameters
-    ----------
-    config       : dict – konfiguracja (patrz example_usage.py)
-    csv_path     : str  – ścieżka do pliku CSV z danymi
-    features     : list[str] | None
-        Lista kolumn do kodowania kwantowego.
-        Jeśli None → użyty zostanie config['features'] lub auto-wybór.
-    exclude_cols : list[str] | None
-        Kolumny wykluczone przy auto-wyborze cech.
-    output_dir   : str  – katalog wyjściowy (domyślnie 'output')
-    csv_sep      : str  – separator CSV (domyślnie ',')
-    csv_encoding : str  – kodowanie pliku CSV (domyślnie 'utf-8')
-
-    Returns
-    -------
-    dict z kluczami:
-        data, z_features, features, Psi,
-        topology_pairs, topology_angles,
-        class_rhos, class_ground_states, class_spectral_info,
-        class_profiles, anomalies, outlier_profile_df,
-        class_hypothesis_overview, energy_level_stats
     """
     from datetime import datetime
+    import os
+
     print("=" * 80)
     n_classes = len(config.get('class_definition', {}))
     print(f"QIFT – START ANALIZY  ({n_classes} klas)")
@@ -114,44 +94,71 @@ def run(
 
     # 0. Dane
     data, raw_features, z_features = load_data(
-        csv_path, config,
+        csv_path,
+        config,
         features=features,
         exclude_cols=exclude_cols,
         sep=csv_sep,
         encoding=csv_encoding,
     )
-    # Zaktualizuj config po wyborze cech
     config = {**config, 'features': raw_features}
 
     # I. Topologia
-    topology_pairs, topology_angles, _ = get_or_optimize_topology(data, z_features, config)
+    topology_pairs, topology_angles, _ = get_or_optimize_topology(
+        data, z_features, config
+    )
 
     # II. Kodowanie
-    Psi = encode_quantum_states(data, z_features, topology_pairs, topology_angles)
+    Psi = encode_quantum_states(
+        data, z_features, topology_pairs, topology_angles
+    )
 
     # III. Rzutowanie
     class_rhos, class_ground_states, class_spectral_info, class_profiles, data = \
         compute_class_parameters(data, Psi, raw_features, config)
-    data, energy_level_stats = assign_records_to_energy_levels(data, Psi, class_spectral_info, config)
+
+    data, energy_level_stats = assign_records_to_energy_levels(
+        data, Psi, class_spectral_info, config
+    )
 
     # IV. Energia i anomalie
     data, anomalies = detect_anomalies(data, config)
-    outlier_profile_df = build_outlier_profiles(anomalies, class_profiles, raw_features)
+    outlier_profile_df = build_outlier_profiles(
+        anomalies, class_profiles, raw_features
+    )
+
+    # opcjonalnie: licz dalej hipotezy tylko do pamięci / zwrotu
     class_hypothesis_overview = run_hypotheses(
         data, anomalies, class_spectral_info, class_profiles
     )
 
     # V. Zapis i wykresy
-    import os
     os.makedirs(output_dir, exist_ok=True)
+
     save_results(
-        data, anomalies, class_profiles, class_hypothesis_overview,
-        outlier_profile_df, Psi, class_rhos, class_ground_states,
-        raw_features, config,
+        data=data,
+        anomalies=anomalies,
+        class_profiles=class_profiles,
+        class_hypothesis_overview=None,   # nie zapisuj overview
+        outlier_profile_df=outlier_profile_df,
+        Psi=Psi,
+        class_rhos=class_rhos,
+        class_ground_states=class_ground_states,
+        features=raw_features,
+        config=config,
         energy_level_stats=energy_level_stats,
         output_dir=output_dir,
     )
-    make_plots(data, Psi, class_spectral_info, config, output_dir=output_dir)
+
+    make_plots(
+        data=data,
+        Psi=Psi,
+        class_spectral_info=class_spectral_info,
+        config=config,
+        output_dir=output_dir,
+        topology_pairs=topology_pairs,
+        topology_angles=topology_angles,
+    )
 
     print("=" * 80)
     print("KONIEC ANALIZY")

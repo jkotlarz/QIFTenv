@@ -127,6 +127,39 @@ def save_results(
     for cid, psi0 in class_ground_states.items():
         np.save(os.path.join(output_dir, f'qift_ground_state_class_{cid}_{tag}.npy'), psi0)
 
+    # Raport TXT o outlierach
+    out_src = None
+    if anomalies is not None and len(anomalies) > 0:
+        out_src = anomalies.copy()
+    elif 'anomaly_flag_joint' in data.columns:
+        out_src = data[data['anomaly_flag_joint'].fillna(False)].copy()
+
+    if out_src is not None and len(out_src) > 0:
+        txt_path = os.path.join(output_dir, f'qift_outlier_summary_{tag}.txt')
+        year_counts = out_src['year'].value_counts().sort_values(ascending=False) if 'year' in out_src.columns else pd.Series(dtype=int)
+        voi_counts = out_src['voivodeship_name'].value_counts().sort_values(ascending=False) if 'voivodeship_name' in out_src.columns else pd.Series(dtype=int)
+
+        with open(txt_path, 'w', encoding='utf-8') as f:
+            f.write("RAPORT OUTLIERÓW\n")
+            f.write("=" * 80 + "\n\n")
+            f.write(f"Liczba outlierów: {len(out_src)}\n\n")
+
+            f.write("Najczęstsze lata outlierów:\n")
+            if len(year_counts) > 0:
+                for year, cnt in year_counts.items():
+                    f.write(f"  - {year}: {cnt}\n")
+            else:
+                f.write("  - brak kolumny year\n")
+
+            f.write("\nNajczęstsze województwa outlierów:\n")
+            if len(voi_counts) > 0:
+                for voi, cnt in voi_counts.items():
+                    f.write(f"  - {voi}: {cnt}\n")
+            else:
+                f.write("  - brak kolumny voivodeship_name\n")
+
+        print(f"  ✓ {txt_path}")
+
     print()
 
 
@@ -140,6 +173,8 @@ def make_plots(
     class_spectral_info: dict,
     config: dict,
     output_dir: str = 'output',
+    topology_pairs: list[tuple[int, int]] | None = None,
+    topology_angles: list[float] | np.ndarray | None = None,
 ) -> None:
     """
     Generuje wykresy wynikowe i zapisuje do `output_dir`.
@@ -164,6 +199,15 @@ def make_plots(
     cid_color = {cid: _palette[i % len(_palette)] for i, cid in enumerate(class_ids)}
 
     features = config.get('features', [])
+
+    def _von_neumann_entropy_from_state(psi: np.ndarray) -> float:
+        psi = np.asarray(psi, dtype=np.complex128).reshape(-1, 1)
+        rho = psi @ psi.conj().T
+        evals = np.linalg.eigvalsh(rho)
+        evals = np.real_if_close(evals)
+        evals = np.clip(evals, 1e-15, None)
+        evals = evals / evals.sum()
+        return float(-np.sum(evals * np.log(evals)))
 
     def _grid_shape(n: int) -> tuple[int, int]:
         ncols = min(n, 4)
@@ -192,25 +236,6 @@ def make_plots(
         plt.close()
         print(f"  ✓ {path}")
 
-    # --- Plot 01: normy wektorów stanu ---
-    fig, axes = _subplots_row(n_classes)
-    for ax, cid in zip(axes, class_ids):
-        sub   = data[data['class_id'] == cid]
-        norms = np.linalg.norm(Psi[sub.index.to_numpy()], axis=1)
-        bins, xlim = _get_bins(norms)
-        ax.hist(norms, bins=bins, color=cid_color[cid], edgecolor="black", alpha=0.8)
-        ax.axvline(norms.mean(), color="red", linestyle="--", linewidth=2,
-                   label=f"Śr.={norms.mean():.8f}")
-        if xlim:
-            ax.set_xlim(*xlim)
-        ax.set_title(f"Klasa {cid}: {cid_label[cid]}", fontsize=11, fontweight="bold")
-        ax.set_xlabel("Norma stanu")
-        ax.legend(fontsize=8)
-    axes[0].set_ylabel("Liczba obserwacji")
-    fig.suptitle("Rozkład norm wektorów stanu", fontsize=14, fontweight="bold")
-    plt.tight_layout()
-    _savefig(f"plot_01_state_norms_{tag}.png")
-
     # --- Plot 02: widmo operatora gęstości ---
     fig, axes = _subplots_row(n_classes)
     for ax, cid in zip(axes, class_ids):
@@ -224,6 +249,43 @@ def make_plots(
     plt.tight_layout()
     _savefig(f"plot_02_density_spectrum_{tag}.png")
 
+    # --- Plot topologii użytej w obliczeniach ---
+    if topology_pairs is not None and topology_angles is not None:
+        feat_names = config.get('features', [])
+        n_nodes = len(feat_names)
+
+        fig, ax = plt.subplots(figsize=(8, 8))
+        theta = np.linspace(0, 2 * np.pi, n_nodes, endpoint=False)
+        pos = {i: (np.cos(t), np.sin(t)) for i, t in enumerate(theta)}
+
+        for i, name in enumerate(feat_names):
+            x, y = pos[i]
+            ax.scatter(x, y, s=900, color='white', edgecolors='black', linewidths=1.5, zorder=3)
+            ax.text(x, y, name, ha='center', va='center', fontsize=9, fontweight='bold', wrap=True)
+
+        angles = np.asarray(topology_angles, dtype=float)
+        if len(angles) > 0:
+            a_min, a_max = float(np.min(angles)), float(np.max(angles))
+            denom = (a_max - a_min) if (a_max - a_min) > 1e-12 else 1.0
+
+            for (i, j), ang in zip(topology_pairs, angles):
+                x1, y1 = pos[i]
+                x2, y2 = pos[j]
+                norm = (float(ang) - a_min) / denom
+                lw = 1.0 + 4.0 * norm
+                color = plt.cm.viridis(norm)
+                ax.plot([x1, x2], [y1, y2], color=color, linewidth=lw, alpha=0.85, zorder=1)
+
+                mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+                ax.text(mx, my, f"{np.rad2deg(ang):.1f}°", fontsize=7, color=color,
+                        ha='center', va='center',
+                        bbox=dict(boxstyle='round,pad=0.2', fc='white', ec='none', alpha=0.7))
+
+        ax.set_title("Użyta topologia połączeń ZZ", fontsize=14, fontweight='bold')
+        ax.axis('off')
+        ax.set_aspect('equal', adjustable='box')
+        plt.tight_layout()
+        _savefig(f'plot_topology_used_{tag}.png')
     # --- Plot 03: dystrybucja F_ground_max ---
     fig, axes = _subplots_row(n_classes)
     for ax, cid in zip(axes, class_ids):
@@ -365,30 +427,49 @@ def make_plots(
                 plt.tight_layout(rect=[0.04, 0.04, 1, 0.96])
                 _savefig(f'plot_0{plot_num}_{y_col}_class{cid}_{tag}.png')
 
-    # --- Plot 08: dwie pierwsze cechy lub hot_days vs forest_share ---
-    has_hd = 'hot_days_over_30' in data.columns and 'forest_share_percent' in data.columns
-    x_col8 = 'hot_days_over_30'   if has_hd else (features[0] if len(features) >= 1 else None)
-    y_col8 = 'forest_share_percent' if has_hd else (features[1] if len(features) >= 2 else None)
+    # --- Plot: ewolucja czasowa entropii von Neumanna per województwo ---
+    if 'voivodeship_name' in data.columns and 'year' in data.columns:
+        tmp = data.copy()
+        entropies = []
+        for idx in tmp.index:
+            try:
+                entropies.append(_von_neumann_entropy_from_state(Psi[idx]))
+            except Exception:
+                entropies.append(np.nan)
+        tmp['von_neumann_entropy'] = entropies
 
-    if x_col8 and y_col8:
-        fig, ax = plt.subplots(figsize=(10, 6))
-        for cid in class_ids:
-            sub      = data[data['class_id'] == cid].copy()
-            out_mask = sub['anomaly_flag_joint'].fillna(False) if 'anomaly_flag_joint' in sub.columns else pd.Series(False, index=sub.index)
-            ax.scatter(sub.loc[~out_mask, x_col8], sub.loc[~out_mask, y_col8],
-                       s=40, c=[cid_color[cid]], alpha=0.65,
-                       edgecolors='black', linewidths=0.3, label=cid_label[cid], zorder=2)
-            if out_mask.sum() > 0:
-                ax.scatter(sub.loc[out_mask, x_col8], sub.loc[out_mask, y_col8],
-                           s=80, c=[cid_color[cid]], alpha=0.95,
-                           edgecolors='red', linewidths=1.8, zorder=4)
-        ax.set_xlabel(x_col8, fontsize=12)
-        ax.set_ylabel(y_col8, fontsize=12)
-        ax.set_title(f'{x_col8} vs {y_col8} (anomalie = czerwona obwódka)',
-                     fontsize=13, fontweight='bold')
-        ax.legend(fontsize=10)
-        ax.grid(True, alpha=0.3)
-        plt.tight_layout()
-        _savefig(f'plot_08_feature_scatter_{tag}.png')
+        regions = sorted(tmp['voivodeship_name'].dropna().unique())
+        max_regions = min(len(regions), 16)
+        regions = regions[:max_regions]
+
+        fig, axes = plt.subplots(4, 4, figsize=(18, 14), sharex=True, sharey=True)
+        flat = axes.flatten()
+
+        for ax in flat[max_regions:]:
+            ax.set_visible(False)
+
+        for ax, region in zip(flat, regions):
+            sub_r = tmp[tmp['voivodeship_name'] == region].sort_values('year')
+            ax.plot(sub_r['year'], sub_r['von_neumann_entropy'],
+                    color='navy', marker='o', linewidth=1.6)
+
+            if 'anomaly_flag_joint' in sub_r.columns:
+                out_r = sub_r[sub_r['anomaly_flag_joint'].fillna(False)]
+                if len(out_r) > 0:
+                    ax.scatter(out_r['year'], out_r['von_neumann_entropy'],
+                               s=80, color='gold', edgecolors='red',
+                               linewidths=1.2, zorder=5)
+
+            ax.set_title(region, fontsize=9, fontweight='bold')
+            ax.grid(True, alpha=0.25)
+            ax.tick_params(axis='x', rotation=45)
+
+        fig.suptitle('Ewolucja czasowa entropii von Neumanna', fontsize=14, fontweight='bold')
+        fig.text(0.5, 0.02, 'Rok', ha='center', fontsize=11)
+        fig.text(0.02, 0.5, 'S(ρ)', va='center', rotation='vertical', fontsize=11)
+        plt.tight_layout(rect=[0.04, 0.04, 1, 0.96])
+        _savefig(f'plot_von_neumann_entropy_4x4_{tag}.png')
+
+
 
     print(f"\n✓ Wykresy zapisano w: {output_dir}/")

@@ -95,7 +95,7 @@ def select_features(
         'year', 'voivodeship_code', 'voivodeship_name', 'voivodeship_name_norm',
         'class_id', 'class_label',
     }
-
+    print(df.columns)
     if features is not None:
         missing = [c for c in features if c not in df.columns]
         if missing:
@@ -295,7 +295,7 @@ def load_data(
     config: dict,
     features: list[str] | None = None,
     exclude_cols: list[str] | None = None,
-    sep: str = ',',
+    sep: str = '\t',
     encoding: str = 'utf-8',
 ) -> tuple[pd.DataFrame, list[str], list[str]]:
     """
