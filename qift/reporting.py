@@ -251,36 +251,105 @@ def make_plots(
 
     # --- Plot topologii użytej w obliczeniach ---
     if topology_pairs is not None and topology_angles is not None:
+        from matplotlib.colors import to_rgb
+    
         feat_names = config.get('features', [])
         n_nodes = len(feat_names)
-
+    
+        def _jittered_circle_positions(n_nodes, radius=1.0, angle_jitter_deg=7.0, radial_jitter=0.08, seed=42):
+            rng = np.random.default_rng(seed)
+            theta_base = np.linspace(0, 2 * np.pi, n_nodes, endpoint=False)
+    
+            angle_jitter = np.deg2rad(angle_jitter_deg)
+            theta = theta_base + rng.uniform(-angle_jitter, angle_jitter, size=n_nodes)
+            radii = radius + rng.uniform(-radial_jitter, radial_jitter, size=n_nodes)
+    
+            return {
+                i: (radii[i] * np.cos(theta[i]), radii[i] * np.sin(theta[i]))
+                for i in range(n_nodes)
+            }
+    
+        def _edge_linewidth(angle_deg):
+            if angle_deg < 10:
+                return 1.0
+            elif angle_deg < 45:
+                return 3.0
+            elif angle_deg < 60:
+                return 5.0
+            else:
+                return 10.0
+    
+        def _interp_color(c1, c2, t):
+            c1 = np.array(to_rgb(c1), dtype=float)
+            c2 = np.array(to_rgb(c2), dtype=float)
+            t = float(np.clip(t, 0.0, 1.0))
+            return tuple((1.0 - t) * c1 + t * c2)
+    
+        def _edge_color(angle_deg):
+            angle_deg = float(np.clip(angle_deg, 0.0, 90.0))
+    
+            # 0° -> black, 45° -> navy, 90° -> red
+            if angle_deg <= 45.0:
+                t = angle_deg / 45.0
+                return _interp_color('black', 'navy', t)
+            else:
+                t = (angle_deg - 45.0) / 45.0
+                return _interp_color('navy', 'red', t)
+    
         fig, ax = plt.subplots(figsize=(8, 8))
-        theta = np.linspace(0, 2 * np.pi, n_nodes, endpoint=False)
-        pos = {i: (np.cos(t), np.sin(t)) for i, t in enumerate(theta)}
-
+    
+        pos = _jittered_circle_positions(
+            n_nodes,
+            radius=1.0,
+            angle_jitter_deg=6.0,
+            radial_jitter=0.07,
+            seed=config.get('topology_plot_seed', 42),
+        )
+    
         for i, name in enumerate(feat_names):
             x, y = pos[i]
-            ax.scatter(x, y, s=900, color='white', edgecolors='black', linewidths=1.5, zorder=3)
-            ax.text(x, y, name, ha='center', va='center', fontsize=9, fontweight='bold', wrap=True)
-
+            ax.scatter(
+                x, y,
+                s=900,
+                color='white',
+                edgecolors='black',
+                linewidths=1.5,
+                zorder=3
+            )
+            ax.text(
+                x, y, name,
+                ha='center', va='center',
+                fontsize=9, fontweight='bold',
+                wrap=True
+            )
+    
         angles = np.asarray(topology_angles, dtype=float)
         if len(angles) > 0:
-            a_min, a_max = float(np.min(angles)), float(np.max(angles))
-            denom = (a_max - a_min) if (a_max - a_min) > 1e-12 else 1.0
-
             for (i, j), ang in zip(topology_pairs, angles):
                 x1, y1 = pos[i]
                 x2, y2 = pos[j]
-                norm = (float(ang) - a_min) / denom
-                lw = 1.0 + 4.0 * norm
-                color = plt.cm.viridis(norm)
-                ax.plot([x1, x2], [y1, y2], color=color, linewidth=lw, alpha=0.85, zorder=1)
-
+    
+                ang_deg = float(np.rad2deg(ang))
+                lw = _edge_linewidth(ang_deg)
+                color = _edge_color(ang_deg)
+    
+                ax.plot(
+                    [x1, x2], [y1, y2],
+                    color=color,
+                    linewidth=lw,
+                    alpha=0.9,
+                    zorder=1
+                )
+    
                 mx, my = (x1 + x2) / 2, (y1 + y2) / 2
-                ax.text(mx, my, f"{np.rad2deg(ang):.1f}°", fontsize=7, color=color,
-                        ha='center', va='center',
-                        bbox=dict(boxstyle='round,pad=0.2', fc='white', ec='none', alpha=0.7))
-
+                ax.text(
+                    mx, my, f"{ang_deg:.1f}°",
+                    fontsize=7,
+                    color=color,
+                    ha='center', va='center',
+                    bbox=dict(boxstyle='round,pad=0.2', fc='white', ec='none', alpha=0.75)
+                )
+    
         ax.set_title("Użyta topologia połączeń ZZ", fontsize=14, fontweight='bold')
         ax.axis('off')
         ax.set_aspect('equal', adjustable='box')

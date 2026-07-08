@@ -13,7 +13,7 @@ CONFIG = {
     'rzz_angle': np.deg2rad(0.0),
 
     # topologia
-    'optimize_topology': False,
+    'optimize_topology': True,
     'topology_file': 'topology.txt',
     'use_saved_topology': True,
 
@@ -23,7 +23,15 @@ CONFIG = {
     'class_definition': {
         0: {
             'label': 'all',
-            'voivodeships': []
+            'voivodeships': ['dolnośląskie', 'kujawsko-pomorskie', 'lubelskie', 'łódzkie', 'mazowieckie', 'opolskie', 'podkarpackie', 'podlaskie', 'pomorskie', 'śląskie', 'świętokrzyskie', 'warmińsko-mazurskie', 'wielkopolskie', 'zachodniopomorskie']
+        },
+        1: {
+            'label': 'lbs',
+            'voivodeships': ['lubuskie']
+        },
+        2: {
+            'label': 'młp',
+            'voivodeships': ['małopolskie']
         }
     },
 
@@ -48,6 +56,24 @@ CONFIG = {
         'log_gdp_per_capita',
         'water_mgmt_invest_per_capita_pln',
     ],
+    
+    # VI. Entropia von Neumanna – usuń tę sekcję żeby wyłączyć
+    'entropy_config': {
+        'group_a': [
+            'mean_temp_c',
+            'sum_precip_mm',
+            'hot_days_over_30',
+            'heavy_precip_days_over_20',
+        ],
+         'group_b': [
+             'forest_share_percent',
+             'log_env_invest_share_gdp',
+             'log_gdp_per_capita',
+             'water_mgmt_invest_per_capita_pln',
+             ],
+        'entropy_col': 'S_A',   # 'S_A', 'S_B' lub 'S_total'
+        'base': 'nats',         # 'nats', 'bits' lub 'dits'
+    },
 }
 
 results = run(
@@ -55,10 +81,3 @@ results = run(
     csv_path='merged_voivodeship_data.csv',
     output_dir='output',
 )
-
-#%%
-
-import pandas as pd
-
-df = pd.read_csv('merged_voivodeship_data.csv', sep='\t', encoding='utf-8')
-print(df.columns.tolist())

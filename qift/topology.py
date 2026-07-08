@@ -165,7 +165,7 @@ def _random_local_search(
     verbose: bool = True,
 ) -> dict:
     """Losowe strojenie lokalne kątów topologicznych (hill climbing)."""
-    rng = np.random.default_rng(config.get('topology_random_seed', 42))
+    rng = np.random.default_rng(config.get('topology_random_seed', 49))
     step_schedule = config.get('topology_step_schedule_deg', [12.0, 8.0, 5.0, 3.0, 2.0])
     trials_per_stage = int(config.get('topology_trials_per_stage', 30))
     batch_size = int(config.get('topology_batch_size', 6))
@@ -233,8 +233,8 @@ def get_or_optimize_topology(
 ) -> tuple[list, np.ndarray, dict | None]:
     """
     Zarządza topologią ZZ:
-      – use_saved_topology=True i plik istnieje → wczytuje z pliku
-      – optimize_topology=True                 → uruchamia optymalizację
+      – use_saved_topology=True i plik istnieje → wczytuje kąty jako start
+      – optimize_topology=True                 → uruchamia optymalizację od best_angles
       – pozostałe                              → zwraca kąty domyślne
 
     Returns
@@ -248,25 +248,43 @@ def get_or_optimize_topology(
     n_qubits = len(z_features)
     topology_pairs = make_topology_pairs(n_qubits)
 
-    # Próba wczytania zapisanej topologii
+    filepath = config.get('topology_file', 'output/best_topology_angles.csv')
+    best_angles = None
+
+    # 1. Spróbuj wczytać istniejącą topologię jako punkt startowy
     if config.get('use_saved_topology', False):
-        filepath = config.get('topology_file', 'output/best_topology_angles.csv')
         try:
             pairs_loaded, angles_loaded = load_topology_from_file(filepath)
             if len(pairs_loaded) == len(topology_pairs):
-                return pairs_loaded, angles_loaded, None
-            print("⚠ Zapisana topologia nie pasuje do bieżącej liczby cech. Używam domyślnej.")
+                topology_pairs = pairs_loaded
+                best_angles = clip_topology_angles(angles_loaded, config)
+                print("✓ Używam zapisanej topologii jako punktu startowego optymalizacji.")
+            else:
+                print("⚠ Zapisana topologia nie pasuje do bieżącej liczby cech. Używam domyślnych kątów.")
         except FileNotFoundError:
             print("⚠ Nie znaleziono pliku topologii – używam domyślnych kątów.")
 
-    best_angles = default_topology_angles(config, topology_pairs)
+    # 2. Jeśli nic nie wczytano, ustaw start domyślny
+    if best_angles is None:
+        best_angles = default_topology_angles(config, topology_pairs)
 
-    # Opcjonalna optymalizacja
+    # 3. Opcjonalna optymalizacja
     if config.get('optimize_topology', False):
         print(f"✓ Kubitów = {n_qubits}, par = {len(topology_pairs)}")
         result = _random_local_search(best_angles, data, z_features, config, topology_pairs)
         best_angles = clip_topology_angles(result["x"], config)
-        filepath = config.get('topology_file', 'output/best_topology_angles.csv')
+
+        # archiwizacja starego pliku
+        if os.path.exists(filepath):
+            root, ext = os.path.splitext(filepath)
+            backup_path = f"{root}_old{ext}"
+            k = 1
+            while os.path.exists(backup_path):
+                backup_path = f"{root}_old{k}{ext}"
+                k += 1
+            os.replace(filepath, backup_path)
+            print(f"✓ Zarchiwizowano poprzednią topologię: {backup_path}")
+
         save_topology_to_file(topology_pairs, best_angles, filepath)
         return topology_pairs, best_angles, result
 

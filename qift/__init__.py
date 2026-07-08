@@ -11,6 +11,7 @@ Part II – topology   : topologia ZZ (pary kubitów + kąty RZZ), optymalizacja
 Part III – projection: rzutowanie na eigenstates klas (ρ, φ₀, H, fidelity)
 Part IV – energy     : wykrywanie anomalii, profile outlierów, hipotezy
 Part V  – reporting  : zapis wyników CSV/npy, generowanie wykresów
+Entropy – entropy    : entropia von Neumanna między grupami cech (S(ρ_A))
 
 Szybki start
 ------------
@@ -24,6 +25,16 @@ lub krok po kroku:
 >>> from qift.projection import compute_class_parameters, assign_records_to_energy_levels
 >>> from qift.energy import detect_anomalies, build_outlier_profiles, run_hypotheses
 >>> from qift.reporting import save_results, make_plots
+
+Analiza entropii von Neumanna:
+>>> from qift.entropy import run_entropy_analysis
+>>> entropy_df, plot_path = run_entropy_analysis(
+...     data=results['data'],
+...     Psi=results['Psi'],
+...     features=results['features'],
+...     group_a=['mean_temp_c', 'sum_precip_mm', 'hot_days_over_30', 'heavy_precip_days_over_20'],
+...     output_dir='output',
+... )
 """
 
 from __future__ import annotations
@@ -64,6 +75,17 @@ from qift.energy import (
 from qift.reporting import (
     save_results,
     make_plots,
+    _run_label,
+)
+from qift.entropy import (
+    split_features_to_qubit_groups,
+    density_matrix_from_states,
+    partial_trace,
+    von_neumann_entropy,
+    von_neumann_entropy_subsystem,
+    compute_entropy_per_group,
+    make_entropy_subplot_4x4,
+    run_entropy_analysis,
 )
 
 
@@ -127,7 +149,6 @@ def run(
         anomalies, class_profiles, raw_features
     )
 
-    # opcjonalnie: licz dalej hipotezy tylko do pamięci / zwrotu
     class_hypothesis_overview = run_hypotheses(
         data, anomalies, class_spectral_info, class_profiles
     )
@@ -139,7 +160,7 @@ def run(
         data=data,
         anomalies=anomalies,
         class_profiles=class_profiles,
-        class_hypothesis_overview=None,   # nie zapisuj overview
+        class_hypothesis_overview=None,
         outlier_profile_df=outlier_profile_df,
         Psi=Psi,
         class_rhos=class_rhos,
@@ -160,11 +181,38 @@ def run(
         topology_angles=topology_angles,
     )
 
+    # VI. Entropia von Neumanna (opcjonalna – włącz przez 'entropy_config' w CONFIG)
+    entropy_df = None
+    entropy_cfg = config.get('entropy_config', None)
+    if entropy_cfg is not None:
+        print("=" * 80)
+        print("CZĘŚĆ VI: ENTROPIA VON NEUMANNA")
+        print("=" * 80)
+        entropy_df, _ = run_entropy_analysis(
+            data=data,
+            Psi=Psi,
+            features=raw_features,
+            group_a=entropy_cfg.get('group_a', None),
+            group_b=entropy_cfg.get('group_b', None),
+            n_group_a=entropy_cfg.get('n_group_a', None),
+            base=entropy_cfg.get('base', 'nats'),
+            entropy_col=entropy_cfg.get('entropy_col', 'S_A'),
+            output_dir=output_dir,
+            tag=_run_label(config),
+            group_col=entropy_cfg.get('group_col', 'voivodeship_name'),
+            year_col=entropy_cfg.get('year_col', 'year'),
+            anomaly_col=entropy_cfg.get('anomaly_col', 'anomaly_flag_joint'),
+            verbose=True,
+            save_csv=True,
+        )
+
     print("=" * 80)
     print("KONIEC ANALIZY")
     print(f"  Klas:         {n_classes}")
     print(f"  Obserwacji:   {len(data)}")
     print(f"  Anomalii:     {0 if anomalies is None else len(anomalies)}")
+    if entropy_df is not None:
+        print(f"  Entropia:     obliczona ({len(entropy_df)} rekordów)")
     print("=" * 80)
 
     return dict(
@@ -182,4 +230,5 @@ def run(
         outlier_profile_df=outlier_profile_df,
         class_hypothesis_overview=class_hypothesis_overview,
         energy_level_stats=energy_level_stats,
+        entropy_df=entropy_df,
     )
